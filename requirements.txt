@@ -2,6 +2,7 @@
 mcp[cli]>=2.0.0,<3.0.0
 uvicorn>=0.34.0
 starlette>=0.46.0
+mangum>=0.19.0
 
 # Scraping & PDF Parsing
 requests>=2.32.0

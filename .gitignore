@@ -7,3 +7,5 @@ gem_data/
 .venv/
 venv/
 .pytest_cache/
+.build_lambda/
+lambda_package.zip
