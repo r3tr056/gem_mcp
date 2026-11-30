@@ -124,6 +124,31 @@ def test_om_synonym_scoring_matches_relaxation_pdf():
     assert score >= 4
 
 
+def test_fetch_bid_result_falls_back_to_single_packet_view():
+    empty_resp = MagicMock(status_code=200, text="")
+    sp_html = """
+    <html><body>
+      <div>Bid Status: Active Quantity: 12 View Contract</div>
+      <table>
+        <tr><th>S.No.</th><th>Seller Name</th><th>Offered Item</th><th>Total Price</th><th>Rank</th><th>Status</th></tr>
+        <tr><td>1</td><td>SHIVALIK TRADERS</td><td>Nabhyan Drone</td><td>` 105600.00</td><td>L1</td><td>Qualified</td></tr>
+      </table>
+    </body></html>
+    """
+    sp_resp = MagicMock(status_code=200, text=sp_html)
+    sess = MagicMock(spec=requests.Session)
+    sess.get.side_effect = [empty_resp, sp_resp]
+
+    res = gem_scraper.fetch_bid_result(sess, "10165831")
+    assert "getSinglePacketResultView/10165831" in res["result_url"]
+    assert res["bid_status"] == "Active"
+    assert res["contract_awarded"] is True
+    assert res["financial_rankings"][0]["seller_name"] == "SHIVALIK TRADERS"
+    assert res["financial_rankings"][0]["rank"] == "L1"
+    assert res["financial_rankings"][0]["status"] == "Qualified"
+    assert res["technical_evaluation"][0]["Status"] == "Qualified"
+
+
 # ─── 3. Legal Verification, Clause Extraction & Eligibility Tests ─────────────
 
 def test_verify_legal_framework_detects_prohibited_atc_clauses():

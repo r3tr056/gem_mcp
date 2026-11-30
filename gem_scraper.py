@@ -60,6 +60,8 @@ RA_DOC_URL = f"{BASE_URL}/showradocumentPdf"
 DIRECT_RA_DOC_URL = f"{BASE_URL}/showdirectradocumentPdf"
 RA_SCHEDULES_URL = f"{BASE_URL}/list-ra-schedules"
 BID_RESULT_VIEW_URL = f"{BASE_URL}/bidding/bid/getBidResultView"
+BID_SINGLE_PACKET_RESULT_URL = f"{BASE_URL}/bidding/bid/getSinglePacketResultView"
+BID_SCHEDULE_RESULT_URL = f"{BASE_URL}/bidding/bid/getBidResultViewSchedule"
 BID_OTHER_DETAILS = f"{BASE_URL}/public-bid-other-details"
 BID_CORRIGENDUM_URL = f"{BASE_URL}/bidding/bid/viewCorrigendum"
 
@@ -552,6 +554,16 @@ def parse_solr_doc(doc: dict[str, Any]) -> dict[str, Any]:
     boq_title = str(_unwrap(doc.get("bbt_title", "")))
     title = short_title or full_cat or boq_title
 
+    is_single_packet = bool(_unwrap(doc.get("ba_is_single_packet", 0)))
+    if not bid_id:
+        result_url = ""
+    elif is_single_packet:
+        result_url = f"{BID_SINGLE_PACKET_RESULT_URL}/{bid_id}"
+    elif b_eval_type_int > 0:
+        result_url = f"{BID_SCHEDULE_RESULT_URL}/{bid_id}"
+    else:
+        result_url = f"{BID_RESULT_VIEW_URL}/{bid_id}"
+
     return {
         "bid_no": bid_no,
         "bid_id": bid_id,
@@ -570,11 +582,12 @@ def parse_solr_doc(doc: dict[str, Any]) -> dict[str, Any]:
         "bid_type": bid_type,
         "bid_type_code": bid_type_code_int,
         "b_eval_type": b_eval_type_int,
+        "is_single_packet": is_single_packet,
         "status": status,
         "eval_stage": eval_stage,
         "buyer_status_code": buyer_status_int,
         "detail_url": detail_url,
-        "result_url": f"{BID_RESULT_VIEW_URL}/{bid_id}" if bid_id else "",
+        "result_url": result_url,
         "is_bunch": bool(_unwrap(doc.get("b_is_bunch", 0))),
         "is_high_value": bool(_unwrap(doc.get("is_high_value", False))),
         "is_rc_bid": bool(_unwrap(doc.get("is_rc_bid", 0))),
@@ -1156,18 +1169,44 @@ def fetch_bid_corrigendums(session: requests.Session, bid_id: str) -> dict[str, 
 
 
 def fetch_bid_result(session: requests.Session, bid_id: str) -> dict[str, Any]:
-    """Scrape /bidding/bid/getBidResultView/{bid_id} for technical & L1/L2/L3 financial results."""
+    """Scrape Bid/RA evaluation & L1/L2/L3 results (handles two-packet, single-packet, and schedule views)."""
     if not bid_id:
         return {"error": "bid_id is required"}
 
-    url = f"{BID_RESULT_VIEW_URL}/{bid_id}"
-    try:
-        r = session.get(url, timeout=REQUEST_TIMEOUT_SEC)
-        r.raise_for_status()
-    except requests.RequestException as e:
-        raise GeMConnectionError(_connection_error_hint(e)) from e
+    candidate_urls = [
+        f"{BID_RESULT_VIEW_URL}/{bid_id}",
+        f"{BID_SINGLE_PACKET_RESULT_URL}/{bid_id}",
+        f"{BID_SCHEDULE_RESULT_URL}/{bid_id}",
+    ]
+    url = candidate_urls[0]
+    html_text = ""
+    last_exc: Exception | None = None
 
-    soup = BeautifulSoup(r.text, "lxml")
+    for cand in candidate_urls:
+        try:
+            r = session.get(cand, timeout=REQUEST_TIMEOUT_SEC)
+            if r.status_code == 200 and len(r.text.strip()) > 200:
+                url = cand
+                html_text = r.text
+                break
+        except requests.RequestException as e:
+            last_exc = e
+            if isinstance(e, requests.ConnectionError) and "111" in str(e):
+                raise GeMConnectionError(_connection_error_hint(e)) from e
+
+    if not html_text:
+        if last_exc is not None:
+            raise GeMConnectionError(_connection_error_hint(last_exc)) from last_exc
+        return {
+            "bid_id": bid_id,
+            "result_url": url,
+            "bid_status": "",
+            "financial_rankings": [],
+            "technical_evaluation": [],
+            "summary_text": "",
+        }
+
+    soup = BeautifulSoup(html_text, "lxml")
     for tag in soup(["header", "footer", "nav", "script", "style"]):
         tag.decompose()
 
@@ -1196,12 +1235,19 @@ def fetch_bid_result(session: requests.Session, bid_id: str) -> dict[str, Any]:
         if "rank" in header_joined or "total price" in header_joined:
             for cells in rows:
                 row_dict = dict(zip(headers, cells)) if len(headers) == len(cells) else {"cells": cells}
-                financial_rankings.append({
+                entry = {
                     "seller_name": row_dict.get("Seller Name", cells[1] if len(cells) > 1 else ""),
                     "offered_item": row_dict.get("Offered Item", cells[2] if len(cells) > 2 else ""),
                     "total_price": row_dict.get("Total Price", cells[3] if len(cells) > 3 else "").replace("`", "INR ").strip(),
                     "rank": row_dict.get("Rank", cells[4] if len(cells) > 4 else ""),
-                })
+                }
+                if "Status" in row_dict:
+                    entry["status"] = row_dict["Status"]
+                    technical_evaluation.append({
+                        "Seller Name": entry["seller_name"],
+                        "Status": row_dict["Status"],
+                    })
+                financial_rankings.append(entry)
         elif "seller" in header_joined or "status" in header_joined or "reason" in header_joined:
             for cells in rows:
                 row_dict = dict(zip(headers, cells)) if len(headers) == len(cells) else {"raw": " | ".join(cells)}
@@ -1211,6 +1257,7 @@ def fetch_bid_result(session: requests.Session, bid_id: str) -> dict[str, Any]:
         "bid_id": bid_id,
         "result_url": url,
         "bid_status": bid_status,
+        "contract_awarded": "View Contract" in main_text,
         "financial_rankings": financial_rankings,
         "technical_evaluation": technical_evaluation,
         "summary_text": main_text[:800],
