@@ -210,6 +210,41 @@ _ATC_AUDIT_CHECKS: list[dict[str, Any]] = [
 
 # ─── Official GeM Knowledge Scrapers ───────────────────────────────────────────
 
+# Procurement query synonym map so policy/OM title searches match DoE/DPIIT/GeM naming
+_QUERY_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "startup": ("relaxsation", "relaxation", "norms", "f.20", "udyam", "mse"),
+    "mse": ("msme", "udyam", "relaxsation", "relaxation", "prompt payment"),
+    "experience": ("relaxsation", "relaxation", "norms", "f.20", "ppd"),
+    "turnover": ("relaxsation", "relaxation", "norms", "f.20", "ppd"),
+    "exemption": ("relaxsation", "relaxation", "norms", "bid security", "emd"),
+    "relaxation": ("relaxsation", "norms", "f.20", "ppd"),
+    "emd": ("bid security", "earnest money"),
+    "epbg": ("performance security",),
+    "mii": ("ppp-mii", "make in india", "local supplier", "dpiit"),
+    "border": ("144", "land border", "neighbouring"),
+    "debarment": ("debar", "vigilance", "incident", "suspended"),
+    "arbitration": ("mediation", "vivad", "dispute"),
+}
+
+
+def _score_text_match(query: str, text: str) -> int:
+    """Score relevance of text against query terms + procurement synonyms."""
+    terms = [t for t in re.split(r"[\s,;/()-]+", query.lower().strip()) if len(t) >= 2]
+    if not terms:
+        return 1
+    hay = text.lower()
+    score = 0
+    for t in terms:
+        if t in hay:
+            score += 3
+        else:
+            for syn in _QUERY_SYNONYMS.get(t, ()):
+                if syn in hay:
+                    score += 1
+                    break
+    return score
+
+
 def fetch_gem_oms_circulars(query: str = "", limit: int = 30) -> list[dict[str, str]]:
     """Fetch and filter official Government OMs & Circulars from gem.gov.in."""
     cached = _cache_get("gem_oms")
@@ -234,18 +269,12 @@ def fetch_gem_oms_circulars(query: str = "", limit: int = 30) -> list[dict[str, 
         cached = _cache_set("gem_oms", items)
 
     if query:
-        q = query.lower().strip()
-        terms = [t for t in re.split(r"\s+", q) if t]
-        filtered = [
-            it for it in cached
-            if all(t in (it["title"] + " " + it["details"]).lower() for t in terms)
+        scored = [
+            (_score_text_match(query, f"{it['title']} {it['details']} {it['url']}"), it)
+            for it in cached
         ]
-        if not filtered:
-            filtered = [
-                it for it in cached
-                if any(t in (it["title"] + " " + it["details"]).lower() for t in terms)
-            ]
-        return filtered[:limit]
+        matched = [it for sc, it in sorted(scored, key=lambda x: x[0], reverse=True) if sc > 0]
+        return matched[:limit]
     return cached[:limit]
 
 
@@ -305,12 +334,12 @@ def fetch_gem_guides_and_policies(category: str = "all", query: str = "", limit:
         })
 
     if query:
-        q = query.lower().strip()
-        terms = [t for t in re.split(r"\s+", q) if t]
-        filtered = [it for it in results if all(t in it["title"].lower() for t in terms)]
-        if not filtered:
-            filtered = [it for it in results if any(t in it["title"].lower() for t in terms)]
-        return filtered[:limit]
+        scored = [
+            (_score_text_match(query, f"{it['title']} {it['url']}"), it)
+            for it in results
+        ]
+        matched = [it for sc, it in sorted(scored, key=lambda x: x[0], reverse=True) if sc > 0]
+        return matched[:limit]
     return results[:limit]
 
 

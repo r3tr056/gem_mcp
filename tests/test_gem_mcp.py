@@ -93,6 +93,37 @@ def test_refresh_csrf_raises_gem_connection_error_on_refused():
     assert "GEM_PROXY_URL" in str(exc_info.value)
 
 
+def test_fetch_bids_api_treats_404_as_zero_results():
+    sess = MagicMock(spec=requests.Session)
+    resp = MagicMock()
+    resp.status_code = 404
+    sess.post.return_value = resp
+    res = gem_scraper.fetch_bids_api(sess, "csrf123", search_keyword="octocopter")
+    assert res == {"numFound": 0, "start": 0, "docs": []}
+
+
+def test_resolve_bid_id_uses_all_bids_for_awarded_bid():
+    sess = MagicMock(spec=requests.Session)
+    with patch("gem_scraper.search_bids", return_value=[{
+        "bid_no": "GEM/2026/R/777691",
+        "bid_id": "10220828",
+        "detail_url": "https://bidplus.gem.gov.in/showradocumentPdf/10220828",
+        "bid_type_code": 2,
+    }]):
+        bid_id, detail_url, code = gem_scraper.resolve_bid_id(sess, bid_no="GEM/2026/R/777691", db=None)
+    assert bid_id == "10220828"
+    assert code == 2
+    assert "10220828" in detail_url
+
+
+def test_om_synonym_scoring_matches_relaxation_pdf():
+    score = gem_legal._score_text_match(
+        "startup experience turnover exemption",
+        "Department of Expenditure OM No. F.20/2/2014-PPD(Pt.) relaxsation_of_norms_1655212435.pdf",
+    )
+    assert score >= 4
+
+
 # ─── 3. Legal Verification, Clause Extraction & Eligibility Tests ─────────────
 
 def test_verify_legal_framework_detects_prohibited_atc_clauses():

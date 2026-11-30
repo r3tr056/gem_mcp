@@ -517,16 +517,31 @@ async def research_gem_oms_and_policies(
     source_type: str = "all",
     limit: int = 20,
 ) -> dict[str, Any]:
-    """Search official Government OMs & Circulars (60+ PDFs) and GeM Buyer/Seller/Vigilance Guides."""
+    """Search official Government OMs & Circulars (60+ PDFs), GeM Guides, and matching framework rules."""
     limit = max(1, min(limit, 60))
 
     def _work():
         out: dict[str, Any] = {"query": query, "source_type": source_type}
         if source_type in ("all", "oms"):
-            out["government_oms_circulars"] = gem_legal.fetch_gem_oms_circulars(query=query, limit=limit)
+            oms = gem_legal.fetch_gem_oms_circulars(query=query, limit=limit)
+            out["government_oms_circulars"] = oms
+            if query and oms and oms[0].get("url", "").lower().endswith(".pdf"):
+                try:
+                    out["top_om_excerpt"] = gem_legal.extract_pdf_from_url(
+                        oms[0]["url"], query=query, max_chars=1800
+                    )
+                except Exception:
+                    pass
         if source_type in ("all", "buyers", "sellers", "terms_conditions", "miscellaneous"):
             cat = "all" if source_type == "all" else source_type
             out["guides_and_manuals"] = gem_legal.fetch_gem_guides_and_policies(category=cat, query=query, limit=limit)
+        if query and source_type == "all":
+            matched_rules = [
+                r for r in gem_legal.LEGAL_FRAMEWORK_RULES
+                if gem_legal._score_text_match(query, f"{r['title']} {r['summary']} {r['authority']}") > 0
+            ]
+            if matched_rules:
+                out["matching_legal_rules"] = matched_rules[:5]
         return out
 
     return await _run_gem(_work)

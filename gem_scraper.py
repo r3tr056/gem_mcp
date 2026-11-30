@@ -357,6 +357,10 @@ def fetch_bids_api(
     for attempt in range(1, retries + 1):
         try:
             r = session.post(ALL_BIDS_DATA, data=payload, headers=headers, timeout=REQUEST_TIMEOUT_SEC)
+            if r.status_code == 404:
+                # GeM returns HTTP 404 when a search or filter matches 0 bids
+                return {"numFound": 0, "start": 0, "docs": []}
+
             if r.status_code == 403:
                 log.warning("Got 403 from GeM API, refreshing CSRF token...")
                 csrf_token = refresh_csrf(session, force=True)
@@ -420,6 +424,8 @@ def fetch_advance_search_api(
     for attempt in range(1, retries + 1):
         try:
             r = session.post(SEARCH_BIDS_DATA, data=payload, headers=headers, timeout=REQUEST_TIMEOUT_SEC)
+            if r.status_code == 404:
+                return {"numFound": 0, "start": 0, "docs": []}
             if r.status_code == 403:
                 csrf_token = refresh_csrf(session, force=True, page_url=ADVANCE_SEARCH_PAGE)
                 payload["csrf_bd_gem_nk"] = csrf_token
@@ -893,16 +899,37 @@ def resolve_bid_id(
             bid_id = m.group(1)
 
     if not bid_id and bid_no:
+        target_no = bid_no.strip().upper()
+        # 1. Primary lookup via /all-bids-data with bid_status="all_bids" (finds ongoing, RA, AND awarded bids)
         try:
-            adv = advance_search_bids(session, bid_no=bid_no, max_results=3)
-            for b in adv.get("bids", []):
-                if b["bid_no"].upper() == bid_no.strip().upper() or bid_no.strip() in b["bid_no"]:
+            found = search_bids(
+                session,
+                keyword=bid_no.strip(),
+                search_type="exact",
+                max_results=5,
+                bid_status="all_bids",
+            )
+            for b in found:
+                if b["bid_no"].upper() == target_no or target_no in b["bid_no"].upper():
                     bid_id = b.get("bid_id", "")
                     detail_url = detail_url or b.get("detail_url", "")
                     bid_type_code = b.get("bid_type_code", 1)
                     break
         except Exception as e:
-            log.debug(f"Live bid_id lookup via advance_search failed: {e}")
+            log.debug(f"Live bid_id lookup via all-bids-data failed: {e}")
+
+        # 2. Fallback to /search-bids advance search
+        if not bid_id:
+            try:
+                adv = advance_search_bids(session, bid_no=bid_no, max_results=3)
+                for b in adv.get("bids", []):
+                    if b["bid_no"].upper() == target_no or target_no in b["bid_no"].upper():
+                        bid_id = b.get("bid_id", "")
+                        detail_url = detail_url or b.get("detail_url", "")
+                        bid_type_code = b.get("bid_type_code", 1)
+                        break
+            except Exception as e:
+                log.debug(f"Live bid_id lookup via advance_search failed: {e}")
 
     if not detail_url and bid_id:
         detail_url = f"{BID_DETAIL_URL}/{bid_id}"
@@ -1312,9 +1339,14 @@ def fetch_bid_detail(
 # ─── Marketplace Catalog Search ────────────────────────────────────────────────
 
 def search_marketplace_catalog(session: requests.Session, query: str, max_items: int = 20) -> dict[str, Any]:
-    """Search GeM Marketplace (mkp.gem.gov.in) categories and product/service listings."""
+    """Search GeM Marketplace (mkp.gem.gov.in) matching categories via /home/search.json."""
     try:
-        r = session.get(f"{MKP_URL}/home/search", params={"q": query}, timeout=REQUEST_TIMEOUT_SEC)
+        r = session.get(
+            f"{MKP_URL}/home/search.json",
+            params={"q": query},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json, text/html, */*"},
+            timeout=REQUEST_TIMEOUT_SEC,
+        )
         r.raise_for_status()
     except requests.RequestException as e:
         raise GeMConnectionError(f"Failed to query GeM Marketplace catalog: {e}") from e
@@ -1327,7 +1359,7 @@ def search_marketplace_catalog(session: requests.Session, query: str, max_items:
         text = " ".join(a.get_text(" ", strip=True).split())
         if not text or len(text) < 3:
             continue
-        if ("/search" in href or "browse" in href) and "registration" not in href:
+        if "/search" in href or "/browse" in href:
             full_href = href if href.startswith("http") else f"{MKP_URL}{href if href.startswith('/') else '/' + href}"
             if full_href not in seen:
                 seen.add(full_href)
@@ -1335,7 +1367,7 @@ def search_marketplace_catalog(session: requests.Session, query: str, max_items:
 
     return {
         "query": query,
-        "search_url": r.url,
+        "search_url": f"{MKP_URL}/home/search?q={requests.utils.quote(query)}",
         "count": min(len(categories), max_items),
         "categories_and_links": categories[:max_items],
     }
