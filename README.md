@@ -1,193 +1,80 @@
-# GeM MCP Server — Government e-Marketplace Intelligence
+# GeM MCP Server — Complete Government e-Marketplace Intelligence & Legal Suite
 
-A fully-featured, Claude-compatible **Model Context Protocol (MCP)** server for interacting with India's Government e-Marketplace (GeM) bid data.
-
-Deploy on **Render** and connect from **Claude Code**, **Claude Web**, or any MCP-compatible agent.
+A **Model Context Protocol (MCP)** server for automating end-to-end **Government e-Marketplace (GeM)** workflows: live tender discovery, PDF eligibility extraction, legal framework verification, clause & red-flag auditing, cross-website & court-order research, L1 precedent analysis, and bid pipeline tracking.
 
 ---
 
-## Features
+## Capabilities
 
-### 🔧 MCP Tools (9 tools)
+### 1. Live Discovery & Directory Tools
 | Tool | Description |
-|------|-------------|
-| `search_bids` | Search the live GeM portal by keyword, date, ministry, org |
-| `get_latest_bids` | Crawl latest N pages of bid listings |
-| `search_drone_bids` | Find all drone/UAV procurement opportunities |
-| `get_stored_bids` | Query stored bids with filters (status, ministry, type, etc.) |
-| `get_bid_detail` | Fetch extended info from a bid detail page |
-| `lookup_bid` | Look up a specific bid by number from the database |
-| `get_bid_stats` | Database statistics (counts, top ministries, etc.) |
-| `cleanup_old_bids` | Delete bids older than N days |
-| `export_bids` | Export all stored bids as JSON |
+| :--- | :--- |
+| `search_bids` | Search `/all-bids-data` with status (`ongoing_bids`, `bidrastatus`, `cancelled_bids`), type (`product`, `service`, `bidToRA`, `boq`, `rcbid`, `gt`), high-value, and date filters |
+| `advance_search_bids` | Search `/search-bids` by `bid_no`, `ministry`, `buyer_state`, `organization`, `department`, `consignee_state`/`city`, or `boq_title` |
+| `get_latest_bids` | Crawl latest paginated GeM bid listings |
+| `search_drone_bids` | Fail-fast crawl across monitored drone/UAV keywords |
+| `list_gem_directories` | Fetch official GeM Ministries, States, Organizations, Departments, and Cities |
+| `search_gem_catalog` | Search `mkp.gem.gov.in` product & service categories |
 
-### 📄 MCP Resources (4 resources)
-| URI | Description |
-|-----|-------------|
-| `gem://keywords` | Monitored drone/UAV keywords list |
-| `gem://config` | Server configuration (non-sensitive) |
-| `gem://stats` | Live database statistics |
-| `gem://urls` | GeM portal URL structure and endpoints |
+### 2. Bid Deep-Dive, PDF Parsing & Results
+| Tool | Description |
+| :--- | :--- |
+| `get_bid_detail` | Downloads and parses official Bid/RA PDF (`pypdf`) + embedded Buyer Spec/GTC PDF URLs + corrigendums + results |
+| `get_bid_corrigendums` | Check corrigendum date extensions and representation flags |
+| `get_bid_results` | Scrape technical evaluation and financial L1/L2/L3 rankings & prices (`getBidResultView`) |
+| `extract_document_text` | Download & search any Buyer Spec PDF, OM PDF, ATC PDF, or GTC PDF URL |
 
-### 💬 MCP Prompts (3 prompts)
-| Prompt | Description |
-|--------|-------------|
-| `analyze_procurement` | Sector-specific procurement analysis workflow |
-| `drone_opportunity_report` | Comprehensive drone/UAV opportunity report |
-| `bid_deep_dive` | Detailed analysis of a specific bid |
+### 3. Legal Framework Verification, Clause Audit & Eligibility
+| Tool | Description |
+| :--- | :--- |
+| `verify_legal_framework` | Audit bids/ATCs against **GFR 2017**, **GeM 4.0 GTC Clause 4(xiii)** prohibitions, **PPP-MII Order 2017**, **MSE Policy 2012**, **Rule 144(xi)**, and **DoE OMs** |
+| `extract_bid_clauses_and_requirements` | Structured breakdown of turnover/experience gates, EMD/ePBG, Packet-A documents, statutory declarations, and numbered Buyer ATC clauses |
+| `check_bid_eligibility` | Automated Go/No-Go eligibility check against your saved Vendor Profile |
+| `check_suspended_sellers` | Query GeM's Non-Compliance Suspended / Delisted Sellers & Brands registry |
+
+### 4. Cross-Website & Precedent Orders Research
+| Tool | Description |
+| :--- | :--- |
+| `research_gem_oms_and_policies` | Search 60+ official Government OMs & Circulars + Buyer/Seller/Vigilance Manuals & Handbook |
+| `search_gem_gtc_and_atc` | Search the live 57-page GeM 4.0 GTC PDF and 173 standard GeM ATC clause templates |
+| `search_gem_stc` | Search GeM's 14,000+ category-specific Special Terms & Conditions (STC) & SLAs |
+| `search_gem_faqs` | Search official GeM FAQs (`seller`, `buyer`, `incident`, `services`, `forward_auction`, `vsv`) |
+| `research_across_websites_and_orders` | Unified search across **Indian Kanoon** court orders, GeM OMs, GTC, ATC, Guides, FAQs, Awarded L1 Precedent Bids, and MKP Catalog |
+| `read_court_order` | Read full excerpts/holdings of an Indian Kanoon High Court or Supreme Court order |
+
+### 5. Pipeline Tracking, Alerts & Automation
+| Tool | Description |
+| :--- | :--- |
+| `get_stored_bids` | Query MongoDB with chronological `end_date_iso` sorting, stage, ministry, and keyword filters |
+| `get_expiring_bids` | Find open bids closing within the next N days, soonest-first |
+| `lookup_bid` | Look up a specific bid in MongoDB |
+| `update_bid_tracking` | Track bids through stages (`new`, `reviewing`, `shortlisted`, `preparing`, `submitted`, `won`, `lost`, `archived`) with notes & tags |
+| `manage_vendor_profile` | Get/set company turnover, experience, MSE/Startup/MII/OEM status |
+| `manage_watchlists` | Create, list, delete, and run custom multi-keyword procurement watchlists |
+| `get_bid_stats` | Counts, 7-day expiring count, top ministries, bid types, pipeline stage breakdown |
+| `cleanup_old_bids` | Prune bids scraped more than N days ago |
+| `export_bids` | Export stored bids chronologically as JSON |
 
 ---
 
-## Quick Start
+## Deploying to Render (Important Network Note)
 
-### 1. Clone and Install
+`bidplus.gem.gov.in` blocks connections from many non-Indian datacenter IPs (such as Render's Singapore region) with `Connection refused`. To run live scraping from Render:
+1. **Recommended:** Set `GEM_PROXY_URL` in Render environment variables to an Indian HTTP/HTTPS/SOCKS5 proxy, **or**
+2. **India-side Sync:** Run `gem_runner.py` locally/on an Indian host (either writing directly to your `MONGODB_URI`, or posting to `POST /api/ingest` with `INGEST_API_KEY` set on Render).
+
+---
+
+## Local Setup & Testing
+
 ```bash
-git clone <your-repo-url>
-cd gem_mcp
+python -m venv .venv
+.venv\Scripts\activate      # Windows (or source .venv/bin/activate on Linux/macOS)
 pip install -r requirements.txt
-```
-
-### 2. Configure MongoDB
-Copy `.env.example` to `.env` and set your MongoDB connection string:
-```bash
-cp .env.example .env
-```
-
-```env
-# MongoDB Atlas free tier
-MONGODB_URI=mongodb+srv://user:password@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority
-MONGODB_DB=gem_mcp
-```
-
-### 3. Run Locally
-```bash
 python server.py
 ```
 
-Server starts at `http://localhost:8000`:
-- **MCP endpoint**: `http://localhost:8000/mcp`
-- **Health check**: `http://localhost:8000/health`
-
-### 4. Connect a Client
-
-**Claude Code:**
+Run tests:
 ```bash
-claude mcp add --transport http gem-server http://localhost:8000/mcp
-```
-
-**MCP Inspector:**
-```bash
-npx -y @modelcontextprotocol/inspector
-# Connect to: http://localhost:8000/mcp
-```
-
----
-
-## Deploy to Render
-
-### Option A: Blueprint (one-click)
-1. Push this repo to GitHub
-2. Go to [Render Dashboard](https://dashboard.render.com) → New → Blueprint
-3. Connect your repo — Render reads `render.yaml` automatically
-4. Set the `MONGODB_URI` environment variable in the Render dashboard
-
-### Option B: Manual Docker Deploy
-1. New → Web Service → Docker
-2. Point to your repo
-3. Set environment variables:
-   - `MONGODB_URI` = your Atlas connection string
-   - `MONGODB_DB` = `gem_mcp`
-4. Health check path: `/health`
-
-### After Deploy
-```bash
-# Add to Claude Code
-claude mcp add --transport http gem-server https://your-app.onrender.com/mcp
-```
-
----
-
-## Architecture
-
-```
-Client (Claude Code / Claude Web / Any MCP Agent)
-        │
-        │ MCP Protocol (Streamable HTTP)
-        ▼
-┌─────────────────────────────────┐
-│  server.py (FastMCP + Starlette)│  ← Render Web Service
-│  POST /mcp  — MCP endpoint     │
-│  GET  /health — health check   │
-├─────────────────────────────────┤
-│  gem_scraper.py                 │  ← Scraping + parsing logic
-│  (requests + BeautifulSoup)     │
-└─────────┬───────────────────────┘
-          │                    │
-          ▼                    ▼
-   MongoDB Atlas        bidplus.gem.gov.in
-   (persistent           (live scraping)
-    storage)
-```
-
----
-
-## Data Fields
-
-| Field | Description |
-|-------|-------------|
-| `bid_no` | Unique bid number (e.g. `GEM/2024/B/123456`) |
-| `title` | Bid title / product description |
-| `quantity` | Number of units required |
-| `uom` | Unit of measurement |
-| `start_date` | Bid opening date |
-| `end_date` | Bid closing deadline |
-| `ministry` | Procuring ministry/department |
-| `buyer_org` | Buying organization |
-| `bid_type` | BID / RA (Reverse Auction) / Service BID |
-| `status` | open / closed / awarded |
-| `detail_url` | Full URL to bid detail page |
-| `is_relevant` | Auto-tagged if matches drone/UAV keywords |
-
----
-
-## GeM Portal URLs (Reverse-Engineered)
-
-```
-BASE:  https://bidplus.gem.gov.in
-
-Listings:
-  /all-bids                    → All bids (paginated)
-  /bidlists                    → Ongoing bids
-  /bidresultlists              → Completed bids
-  /advance-search              → Search (POST)
-
-Detail:
-  /bidding/bid/getBidResultView/{id}
-
-Search POST params:
-  search_bid, ministry, org_name, bid_no, date_from, date_to
-```
-
----
-
-## Rate Limiting
-
-- Default: **1.5s** between requests (configurable via `REQUEST_DELAY_SEC` env var)
-- GeM is a public portal — public bid data is freely accessible
-- Don't run concurrent crawls to avoid IP blocking
-
----
-
-## Files
-
-```
-gem_mcp/
-├── server.py           ← MCP server (main entry point)
-├── gem_scraper.py      ← Scraping logic + MongoDB operations
-├── requirements.txt    ← Python dependencies
-├── Dockerfile          ← Container for Render
-├── render.yaml         ← Render blueprint
-├── .env.example        ← Environment variable template
-├── .gitignore          ← Git ignore rules
-└── README.md           ← This file
+pytest tests/ -v
 ```

@@ -6,3 +6,4 @@ __pycache__/
 gem_data/
 .venv/
 venv/
+.pytest_cache/
